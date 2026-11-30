@@ -12,6 +12,12 @@ def main():
     args = parser.parse_args()
     out = ROOT / 'build/stock-tests'
     out.mkdir(parents=True, exist_ok=True)
+    keyboard = out / 'keyboard-test'
+    subprocess.run(['clang', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O1', '-g',
+                    '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
+                    '-I' + str(ROOT / 'include'), str(ROOT / 'tests/keyboard_host.c'),
+                    '-o', str(keyboard)], check=True)
+    subprocess.run([str(keyboard)], check=True)
     binary = out / 'session-test'
     subprocess.run(['clang', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O1', '-g',
                     '-fsanitize=address,undefined', '-fno-sanitize-recover=all',

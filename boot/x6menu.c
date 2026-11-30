@@ -13,6 +13,7 @@
 #include "x6_titles.h"
 #include "x6_path.h"
 #include "x6_scan_log.h"
+#include "x6_keyboard.h"
 
 #define mod_install_(p, m)   SVC(0x2805, p, m, 0, 0)
 #define mod_open_(id, m)     SVC(0x2800, id, m, 0, 0)
@@ -31,6 +32,7 @@ struct ev { uint32_t type, code; int32_t value; };
 struct pkg { uint32_t hdr[3]; uint32_t count; struct ev ev[64]; };
 
 static volatile uint32_t mask, menu_down;
+static struct x6_keyboard keyboard;
 static uint32_t gbuf, front;                 /* gbuf: module draws here; front: shown by the layer */
 static uint32_t afp, aplugged;                         /* b:\AUDIO\PLAY */
 static uint8_t astage[40960];
@@ -76,35 +78,21 @@ int32_t x6_fs_close(void *handle) {return (int32_t)fclose_(handle);}
 
 static void say(const char *k, uint32_t v) { uputs("[X6MENU] "); uputs(k); uputs("="); uhex(v); uputs("\r\n"); }
 
-/* LKeyBoardDev reports the whole set of held matrix buttons as ONE code (bits OR'd together)
- * and re-sends it on every change: e.g. Right 0x04 v0, then Right+A 0x14 v1 (measured 2026-11-01).
- * Like the stock launcher (app_root 0x620ac), press ORs the code into the mask and release clears it.
- * Select/Start/Menu/Volume arrive as their own codes. Value 2 is auto-repeat (still held). */
-static uint32_t special_bit(uint32_t c)
-{
-    if (c == 0x2a1) return 0x400;                       /* Select */
-    if (c == 0x1f6) return 0x800;                       /* Start */
-    if (c == 0x1c3) return 0x1000;                      /* Menu -> module pause menu (host-defined bit) */
-    return 0;
-}
-
 static int key_cb(void *p)
 {
     struct pkg *k = p;
     if (!k || k->count > 64) return -1;
     for (uint32_t i = 0; i < k->count; i++) {
         if (k->ev[i].type != 1) continue;
-        uint32_t c = k->ev[i].code, b;
+        uint32_t c = k->ev[i].code;
         last_input = ticks_();
         if (blanked && k->ev[i].value) { wake_req = 1; continue; }   /* first press only wakes the screen */
-        b = special_bit(c);
-        if (!b && c <= 0x3ff && c != 0x1d4 && c != 0x1b2) b = c;   /* matrix combination code */
         if (k->ev[i].value) lastkey = c;
         /* measured 2026-11-01: Volume Up 0x1d4, Volume Down 0x1b2 */
         if (c == 0x1c3) { menu_down = k->ev[i].value != 0; if (k->ev[i].value) menupresses++; }
         if (k->ev[i].value && (c == 0x1d4) && vol < 30) { vol++; volreq = 1; }
         if (k->ev[i].value && (c == 0x1b2) && vol > 0) { vol--; volreq = 1; }
-        if (b) mask = k->ev[i].value ? (mask | b) : (mask & ~b);
+        x6_keyboard_event(&keyboard, c, k->ev[i].value, last_input);
     }
     return 0;
 }
@@ -428,6 +416,7 @@ int main(void *arg)
     struct x6_pacer stock_pacer;
     x6_pacer_reset(&stock_pacer);
     for (;;) {
+        mask = x6_keyboard_read(&keyboard, ticks_());
         blocked_buttons &= mask;
         uint32_t buttons = mask & ~blocked_buttons;
         uint32_t pressed = buttons & ~previous;
